@@ -39,7 +39,8 @@ hostBuilder
     // Add MCP Server
     services.AddMcpServer()
         .WithStdioServerTransport()
-        .WithToolsFromAssembly();
+        .WithToolsFromAssembly()
+        .WithPromptsFromAssembly();
 
     // Add Akka.NET
     services.AddAkka("MSSQLMcpActorSystem", (builder, sp) =>
