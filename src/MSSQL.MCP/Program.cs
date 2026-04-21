@@ -5,21 +5,61 @@ using MSSQL.MCP.Configuration;
 using MSSQL.MCP.Database;
 using MSSQL.MCP.Actors;
 
-var hostBuilder = new HostBuilder();
+var transport = args.FirstOrDefault(a => a.StartsWith("--transport="))?.Split('=').Last()
+    ?? Environment.GetEnvironmentVariable("MSSQL_MCP_TRANSPORT")
+    ?? "stdio";
 
-hostBuilder
-    .ConfigureAppConfiguration((context, builder) =>
-    {
-        builder.AddEnvironmentVariables();
-        // Map MSSQL_CONNECTION_STRING to Database:ConnectionString
-        builder.AddInMemoryCollection([
-            new KeyValuePair<string, string?>("Database:ConnectionString", 
-                Environment.GetEnvironmentVariable("MSSQL_CONNECTION_STRING"))
-        ]);
-    })
-    .ConfigureServices((context, services) =>
+if (string.Equals(transport, "http", StringComparison.OrdinalIgnoreCase))
 {
-    // Configure logging to stderr for MCP protocol compatibility
+    var builder = WebApplication.CreateBuilder(args);
+
+    builder.Configuration.AddEnvironmentVariables();
+    builder.Configuration.AddInMemoryCollection([
+        new KeyValuePair<string, string?>("Database:ConnectionString",
+            Environment.GetEnvironmentVariable("MSSQL_CONNECTION_STRING"))
+    ]);
+
+    ConfigureSharedServices(builder.Services, builder.Configuration);
+
+    builder.Services.AddMcpServer()
+        .WithHttpTransport()
+        .WithToolsFromAssembly();
+
+    var app = builder.Build();
+    app.MapMcp();
+    await app.RunAsync();
+}
+else
+{
+    var hostBuilder = new HostBuilder();
+
+    hostBuilder
+        .ConfigureAppConfiguration((context, configBuilder) =>
+        {
+            configBuilder.AddEnvironmentVariables();
+            configBuilder.AddInMemoryCollection([
+                new KeyValuePair<string, string?>("Database:ConnectionString",
+                    Environment.GetEnvironmentVariable("MSSQL_CONNECTION_STRING"))
+            ]);
+        })
+        .ConfigureServices((context, services) =>
+        {
+            ConfigureSharedServices(services, context.Configuration);
+
+            services.AddMcpServer()
+                .WithStdioServerTransport()
+                .WithToolsFromAssembly();
+        });
+
+    var host = hostBuilder.Build();
+    await host.RunAsync();
+}
+
+/// <summary>
+/// Registers shared services used by both stdio and HTTP transport modes.
+/// </summary>
+static void ConfigureSharedServices(IServiceCollection services, IConfiguration configuration)
+{
     services.AddLogging(builder =>
     {
         builder.AddConsole(consoleLogOptions =>
@@ -28,20 +68,12 @@ hostBuilder
         });
     });
 
-    // Configure Database options with validation
     services.AddSingleton<IValidateOptions<DatabaseOptions>, DatabaseOptionsValidator>();
     services.AddOptionsWithValidateOnStart<DatabaseOptions>()
         .BindConfiguration("Database");
 
-    // Register SQL Connection Factory
     services.AddSingleton<ISqlConnectionFactory, SqlConnectionFactory>();
 
-    // Add MCP Server
-    services.AddMcpServer()
-        .WithStdioServerTransport()
-        .WithToolsFromAssembly();
-
-    // Add Akka.NET
     services.AddAkka("MSSQLMcpActorSystem", (builder, sp) =>
     {
         builder
@@ -52,16 +84,13 @@ hostBuilder
             })
             .WithActors((system, registry, resolver) =>
             {
-                // Database validation actor - tests actual connection
                 var dbValidationActorProps = resolver.Props<DatabaseValidationActor>();
-                var dbValidationActor = system.ActorOf(dbValidationActorProps, "database-validation");
-                
-                // We would normally register this actor in the registry, but since it dies immediately after validation,
-                // there's not much point in keeping it around.
+                system.ActorOf(dbValidationActorProps, "database-validation");
             });
     });
-});
+}
 
-var host = hostBuilder.Build();
-
-await host.RunAsync();
+/// <summary>
+/// Enables WebApplicationFactory-based integration tests.
+/// </summary>
+public partial class Program { }
