@@ -1,9 +1,11 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using MSSQL.MCP.Database;
+using MSSQL.MCP.Diagnostics;
 
 namespace MSSQL.MCP.Tools;
 
@@ -41,6 +43,11 @@ The query parameter must contain ONLY the T-SQL statement - no explanations, mar
         string query,
         CancellationToken cancellationToken = default)
     {
+        using var activity = MssqlMcpDiagnostics.ActivitySource.StartActivity("ExecuteSql", ActivityKind.Client);
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.DbSystem, MssqlMcpDiagnostics.Values.DbSystemMssql);
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.McpTool, "ExecuteSql");
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.DbStatement, query);
+
         // Log the incoming query for debugging
         logger.LogInformation("Received SQL execution request. Query length: {QueryLength} characters", query.Length );
         logger.LogDebug("SQL Query received: {Query}", query);
@@ -94,6 +101,8 @@ Please provide only the T-SQL statement without explanations or formatting.";
 
             if (isSelectQuery)
             {
+                activity?.SetTag(MssqlMcpDiagnostics.Tags.DbOperation, "SELECT");
+                
                 // Handle SELECT queries - return data
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 var result = await FormatQueryResults(reader, cancellationToken);
@@ -102,6 +111,8 @@ Please provide only the T-SQL statement without explanations or formatting.";
             }
             else
             {
+                activity?.SetTag(MssqlMcpDiagnostics.Tags.DbOperation, "EXECUTE");
+                
                 // Handle INSERT/UPDATE/DELETE/DDL - return affected rows
                 var rowsAffected = await command.ExecuteNonQueryAsync(cancellationToken);
                 var result = $"Query executed successfully. Rows affected: {rowsAffected}";
@@ -111,11 +122,13 @@ Please provide only the T-SQL statement without explanations or formatting.";
         }
         catch (SqlException ex)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             logger.LogError(ex, "SQL execution failed with SQL error: {SqlErrorMessage}", ex.Message);
             return $"SQL Error: {ex.Message}";
         }
         catch (Exception ex)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             logger.LogError(ex, "SQL execution failed with general error: {ErrorMessage}", ex.Message);
             return $"Error: {ex.Message}";
         }
@@ -124,6 +137,11 @@ Please provide only the T-SQL statement without explanations or formatting.";
     [McpServerTool, Description("List all tables in the database with basic information.")]
     public async Task<string> ListTables(CancellationToken cancellationToken = default)
     {
+        using var activity = MssqlMcpDiagnostics.ActivitySource.StartActivity("ListTables", ActivityKind.Client);
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.DbSystem, MssqlMcpDiagnostics.Values.DbSystemMssql);
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.McpTool, "ListTables");
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.DbOperation, "SELECT");
+
         try
         {
             await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
@@ -155,6 +173,7 @@ Please provide only the T-SQL statement without explanations or formatting.";
         }
         catch (Exception ex)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             return $"Error listing tables: {ex.Message}";
         }
     }
@@ -162,6 +181,11 @@ Please provide only the T-SQL statement without explanations or formatting.";
     [McpServerTool, Description("List all schemas (databases) available in the SQL Server instance.")]
     public async Task<string> ListSchemas(CancellationToken cancellationToken = default)
     {
+        using var activity = MssqlMcpDiagnostics.ActivitySource.StartActivity("ListSchemas", ActivityKind.Client);
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.DbSystem, MssqlMcpDiagnostics.Values.DbSystemMssql);
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.McpTool, "ListSchemas");
+        activity?.SetTag(MssqlMcpDiagnostics.Tags.DbOperation, "SELECT");
+
         try
         {
             await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
@@ -182,6 +206,7 @@ Please provide only the T-SQL statement without explanations or formatting.";
         }
         catch (Exception ex)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             return $"Error listing schemas: {ex.Message}";
         }
     }
