@@ -4,6 +4,8 @@ using Microsoft.Extensions.Logging;
 using MSSQL.MCP.Configuration;
 using MSSQL.MCP.Database;
 using MSSQL.MCP.Actors;
+using MSSQL.MCP.Diagnostics;
+using OpenTelemetry.Trace;
 
 var hostBuilder = new HostBuilder();
 
@@ -35,6 +37,15 @@ hostBuilder
 
     // Register SQL Connection Factory
     services.AddSingleton<ISqlConnectionFactory, SqlConnectionFactory>();
+
+    // Add OpenTelemetry tracing
+    services.AddOpenTelemetry()
+        .WithTracing(tracing =>
+        {
+            tracing
+                .AddSource(MssqlMcpDiagnostics.ActivitySourceName)
+                .SetSampler(new AlwaysOnSampler());
+        });
 
     // Add MCP Server
     services.AddMcpServer()
